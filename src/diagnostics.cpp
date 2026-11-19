@@ -1,5 +1,6 @@
 #include "diagnostics.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -65,6 +66,21 @@ std::string timestamp() {
 std::string single_line(std::string text) {
     for (char& value : text)
         if (value == '\n' || value == '\r' || value == '\t') value = ' ';
+    // URLs in transfer failures can carry expiring signatures and account tokens.
+    size_t cursor = 0;
+    while (cursor < text.size()) {
+        const auto http = text.find("http://", cursor);
+        const auto https = text.find("https://", cursor);
+        const auto start = std::min(http, https);
+        if (start == std::string::npos) break;
+        const auto end = text.find_first_of(" \"'<>),;", start);
+        const auto boundary = end == std::string::npos ? text.size() : end;
+        const auto secret = text.find_first_of("?#", start);
+        if (secret != std::string::npos && secret < boundary) {
+            text.replace(secret, boundary - secret, "?[redacted]");
+            cursor = secret + sizeof("?[redacted]") - 1;
+        } else cursor = boundary;
+    }
     if (text.size() > 2048) text.resize(2048);
     return text;
 }

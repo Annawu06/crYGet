@@ -41,6 +41,7 @@
 #include "video_core.hpp"
 #include "video_links.hpp"
 #include "queue_priority.hpp"
+#include "task_error.hpp"
 
 using cryget::parse_links;
 
@@ -307,7 +308,7 @@ static void download_failed(const std::shared_ptr<Job>& job, const std::string& 
         job->error.clear();
     } else {
         job->state = job->cancel ? State::Canceled : State::Failed;
-        if (!job->cancel) job->error = error;
+        if (!job->cancel) job->error = std::string("[") + cryget::task_error_code(cryget::classify_task_error(error)) + "] " + error;
     }
 }
 

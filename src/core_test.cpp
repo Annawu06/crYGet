@@ -4,6 +4,7 @@
 #include "video_links.hpp"
 #include "playlist.hpp"
 #include "queue_priority.hpp"
+#include "task_error.hpp"
 
 #include <chrono>
 #include <filesystem>
@@ -16,6 +17,10 @@
 #endif
 
 int main(int argc, char** argv) {
+    if (cryget::classify_task_error("Connection timed out") != cryget::TaskError::Network ||
+        cryget::classify_task_error("Cannot finish writing the video file") != cryget::TaskError::Storage ||
+        cryget::classify_task_error("Download canceled") != cryget::TaskError::Canceled ||
+        std::string(cryget::task_error_code(cryget::TaskError::Parse)) != "PARSE") return 24;
     if (argc == 3 && std::string(argv[1]) == "--inspect-id") {
         const auto video = cryget::inspect_video(argv[2]);
         const auto format = cryget::choose_format(video, 0, false);

@@ -315,14 +315,15 @@ PlayerResult PlayerSolver::solve(const std::string& signature,const std::string&
             if(!n.empty()) {
                 auto set=url.get("set");auto nk=e.string("n");auto nv=e.string(n);
                 e.call(set,url,{&nk,&nv},"Player n parameter setup failed");
-                auto prototype=url.local().As<v8::Object>()->GetPrototype();
-                if(prototype.IsEmpty()||!prototype->IsObject())throw std::runtime_error("Cannot read player URL methods");
-                v8::Local<v8::Array> properties;
-                if(!prototype.As<v8::Object>()->GetOwnPropertyNames(e.local_context()).ToLocal(&properties))throw std::runtime_error("Cannot read player URL methods");
+                auto object=global.get("Object");
+                auto get_prototype=object.get("getPrototypeOf");
+                auto prototype=e.call(get_prototype,object,{&url},"Cannot read player URL methods");
+                if(!prototype.local()->IsObject())throw std::runtime_error("Cannot read player URL methods");
+                auto get_names=object.get("getOwnPropertyNames");
+                auto properties=e.call(get_names,object,{&prototype},"Cannot read player URL methods");
                 std::string transform;
-                for(uint32_t k=0;k<properties->Length();++k) {
-                    v8::Local<v8::Value> property;if(!properties->Get(e.local_context(),k).ToLocal(&property))continue;
-                    v8::String::Utf8Value utf8(e.isolate,property);std::string name=*utf8?std::string(*utf8,utf8.length()):std::string{};
+                for(uint32_t k=0;k<properties.size();++k) {
+                    std::string name=properties.at(k).text();
                     if(name!="constructor"&&name!="set"&&name!="get"&&name!="clone"&&!name.empty()){transform=name;break;}
                 }
                 if(transform.empty())throw std::runtime_error("Player n transformation method is missing");

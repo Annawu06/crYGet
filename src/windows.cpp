@@ -26,6 +26,7 @@
 #include "video_core.hpp"
 #include "video_links.hpp"
 #include "queue_priority.hpp"
+#include "task_error.hpp"
 #include "winhttp_download.hpp"
 
 namespace {
@@ -225,6 +226,8 @@ struct App {
     std::vector<std::shared_ptr<Task>> active;
     std::deque<std::shared_ptr<Task>> preview_queue;
     std::vector<std::thread> preview_workers;
+    // Download workers are owned by the window until they have fully exited.
+    std::vector<std::thread> download_workers;
     std::thread playlist_worker;
     std::mutex mutex;
     std::mutex playlist_mutex;
@@ -324,7 +327,7 @@ struct App {
             if (task->state != 0) continue;
             task->state = 1;
             active.push_back(task);
-            std::thread([this, task] { run(task); }).detach();
+            download_workers.emplace_back([this, task] { run(task); });
         }
         notify();
     }
@@ -384,7 +387,7 @@ struct App {
                 task->received = task->total = task->speed_sample_bytes = task->elapsed_seconds = 0;
                 task->speed = 0;
             } else {
-                task->error = error.what();
+                task->error = std::string("[") + cryget::task_error_code(cryget::classify_task_error(error.what())) + "] " + error.what();
                 task->state = task->stop ? 5 : 4;
             }
         }
@@ -824,6 +827,7 @@ struct App {
         preview_ready.notify_all();
         stopped.wait(lock, [&] { return active.empty(); });
         lock.unlock();
+        for (auto& worker : download_workers) if (worker.joinable()) worker.join();
         if (playlist_worker.joinable()) playlist_worker.join();
         for (auto& worker : preview_workers) if (worker.joinable()) worker.join();
         window = nullptr;
