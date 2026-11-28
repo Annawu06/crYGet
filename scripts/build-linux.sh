@@ -3,19 +3,22 @@ set -euo pipefail
 umask 022
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${CRYGET_VERSION:-2026.10.08.9}"
+source "$project_dir/scripts/version.sh"
+version="$CRYGET_DEB_VERSION"
+build_dir="${CRYGET_BUILD_DIR:-$project_dir/build}"
 architecture="$(dpkg --print-architecture)"
 output_dir="${OUTPUT_DIR:-$project_dir/dist}"
 package_name="cryget_${version}_${architecture}.deb"
 
-for program in make pkg-config dpkg-deb dpkg-shlibdeps desktop-file-validate; do
+for program in cmake pkg-config dpkg-deb dpkg-shlibdeps desktop-file-validate; do
     if ! command -v "$program" >/dev/null 2>&1; then
         echo "Missing packaging tool: $program" >&2
         exit 1
     fi
 done
 
-make -C "$project_dir" -j2 cryget-desktop
+cmake -S "$project_dir" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release
+cmake --build "$build_dir" --target cryget-desktop --parallel 2
 
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
@@ -25,7 +28,7 @@ mkdir -p "$stage/debian" "$stage/package/DEBIAN" \
     "$stage/package/usr/share/metainfo" \
     "$stage/package/usr/share/doc/cryget/screenshots"
 
-install -m 755 "$project_dir/cryget-desktop" "$stage/package/usr/bin/cryget-desktop"
+install -m 755 "$build_dir/cryget-desktop" "$stage/package/usr/bin/cryget-desktop"
 install -m 644 "$project_dir/scripts/cryget.desktop" "$stage/package/usr/share/applications/cryget.desktop"
 install -m 644 "$project_dir/scripts/cryget.metainfo.xml" "$stage/package/usr/share/metainfo/io.github.Annawu06.crYGet.metainfo.xml"
 for icon_size in 16 32 48 64 128 256 512 1024; do

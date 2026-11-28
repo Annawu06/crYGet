@@ -635,6 +635,7 @@ std::vector<std::string> expand_video_links(const std::string& input,const std::
     std::istringstream stream(input);std::string token;std::vector<std::string> output;
     std::unordered_set<std::string> seen;size_t tokens=0;
     while(stream>>token) {
+        if(canceled&&canceled->load())throw std::runtime_error("Playlist parsing canceled");
         if(++tokens>100)return {};
         if(auto list=youtube_playlist_id(token);!list.empty()) {
             const auto video_url=youtube_url(token);
@@ -647,6 +648,7 @@ std::vector<std::string> expand_video_links(const std::string& input,const std::
             if(seen.insert(url).second)output.push_back(std::move(url));
         } else return {};
     }
+    if(canceled&&canceled->load())throw std::runtime_error("Playlist parsing canceled");
     return output;
 }
 

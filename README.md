@@ -2,40 +2,28 @@
 
 crYGet is a desktop application for downloading YouTube videos. It is written in C++20 and provides a graphical interface for Windows and Linux. The application runs without Python, yt-dlp, or a browser extension.
 
-crYGet is part of the [libcr](https://github.com/libcr) project family.
-
-## Screenshots
-
-### Windows
-
-The link input and quality controls:
-
-![crYGet link input on Windows](screenshots/windows-links.png)
-
-A video download in progress:
-
-![crYGet download progress on Windows](screenshots/windows-download-progress.png)
-
-### Linux
-
-The desktop interface, with the language menu open:
-
-![crYGet language menu on Linux](screenshots/linux-language-menu.png)
-
-The download list with two active videos and one waiting in the queue:
+[Download stable packages](#stable-packages) · [Test packages](#test-packages)
 
 ![crYGet download queue on Linux](screenshots/linux-download-queue.png)
 
+crYGet is part of the [libcr](https://github.com/libcr) project family.
+
 ## Get crYGet
 
-Download packages from the [GitHub Releases page](https://github.com/Annawu06/crYGet/releases). The latest Linux release is 2026.10.10; the latest published Windows installer is 2026.10.08.
+### Stable packages
 
-| System | Package |
-| --- | --- |
-| Windows 64-bit | [2026.10.08 installer](https://github.com/Annawu06/crYGet/releases/download/v2026.10.08/crYGet-Setup-2026.10.08-windows-x64.exe) |
-| Debian Forky/Sid x86-64 | [2026.10.10 Debian package](https://github.com/Annawu06/crYGet/releases/download/v2026.10.10/cryget_2026.10.10%2Bdebian.forky_amd64.deb) |
+| System | Package | Checksums |
+| --- | --- | --- |
+| Windows x64 | [2026.10.08 installer](https://github.com/Annawu06/crYGet/releases/download/v2026.10.08/crYGet-Setup-2026.10.08-windows-x64.exe) | This legacy release has no SHA256SUMS asset |
+| Debian Forky/Sid x86-64 | [2026.10.10 package](https://github.com/Annawu06/crYGet/releases/download/v2026.10.10/cryget_2026.10.10%2Bdebian.forky_amd64.deb) | [SHA256SUMS](https://github.com/Annawu06/crYGet/releases/download/v2026.10.10/SHA256SUMS) |
 
-The packages use the updated icon. The Linux package includes AppStream metadata and two screenshots for software center previews.
+### Test packages
+
+| System | Package | Checksums |
+| --- | --- | --- |
+| Windows 10/11 x64 | [2026.10.11.3 test installer and portable ZIP](https://github.com/Annawu06/crYGet/releases/tag/v2026.10.11.3-windows) | [SHA256SUMS](https://github.com/Annawu06/crYGet/releases/download/v2026.10.11.3-windows/SHA256SUMS) |
+
+Assets named `test` are experimental, regardless of the historical GitHub release badge. For normal use, choose the stable packages above. New CI builds are Actions artifacts, not stable releases. New releases include checksums and build dependency manifests.
 
 On Windows, run the installer and launch crYGet from the Start menu. On Debian Forky, install the matching `.deb` with APT so its dependencies are installed too:
 
@@ -85,7 +73,7 @@ Videos with separate MP4 audio and video streams are combined inside crYGet. No 
 
 ### Linux
 
-On Debian Forky/Sid with Node 24, install a C++20 compiler, Make, `pkg-config`, and development packages for X11, Xft, Fontconfig, libcurl, libjpeg, `libnode-dev`, and `libuv1-dev`. Then run:
+On Debian Forky/Sid with Node 24, install a C++20 compiler, CMake, Make, `pkg-config`, and development packages for X11, Xft, Fontconfig, libcurl, libjpeg, `libnode-dev`, and `libuv1-dev`. Then run:
 
 ```sh
 make
@@ -119,3 +107,29 @@ When reporting a problem, include your operating system, the steps to reproduce 
 ## Third-party components
 
 crYGet embeds V8 through the Node.js embedding library and bundles [Acorn](https://github.com/acornjs/acorn) for player-script parsing. It combines MP4 streams with its own C++ code; the Node.js command is not launched.
+
+## Screenshots
+
+### Windows
+
+The link input and quality controls:
+
+![crYGet link input on Windows](screenshots/windows-links.png)
+
+A video download in progress:
+
+![crYGet download progress on Windows](screenshots/windows-download-progress.png)
+
+### Linux
+
+The desktop interface, with the language menu open:
+
+![crYGet language menu on Linux](screenshots/linux-language-menu.png)
+
+
+
+## Build and release verification
+
+CMake is the build definition used by CI and packaging. Both platforms run CTest; Windows also installs, launches and uninstalls the installer, and checks the portable ZIP. Linux installs the Forky package and runs its installed self-test. See [release engineering](docs/RELEASE_ENGINEERING.md) for version rules, toolchain pins and remaining manual checks.
+
+While a playlist is loading, the download button becomes Cancel. Cancel discards the entire pending batch, even if parsing finishes before the next UI update. The input, destination and quality are captured when loading starts. Queue controls remain usable; invalid input, transport errors and lists without accessible videos are reported separately.
