@@ -129,12 +129,17 @@ jobs:
             if ($app.MainWindowHandle -eq 0) { throw 'Installed application did not open a window' }
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+            if (-not $app.WaitForExit(10000)) { throw 'Application did not stop before uninstall' }
           }
           $uninstaller = Join-Path $installDir 'Uninstall.exe'
           if (-not (Test-Path $uninstaller)) { throw 'Installer did not create an uninstaller' }
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
           if (-not $uninstall.WaitForExit(120000)) { $uninstall.Kill(); throw 'Uninstaller did not finish' }
           if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
+          # NSIS may hand off to a temporary child; parent exit is not completion.
+          for ($attempt = 0; $attempt -lt 60 -and (Test-Path $exe); $attempt++) {
+            Start-Sleep -Milliseconds 500
+          }
           if (Test-Path $exe) { throw 'Uninstaller left the application executable behind' }
       - name: Verify Windows portable package
         shell: pwsh
