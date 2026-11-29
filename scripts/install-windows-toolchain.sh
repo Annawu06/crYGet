@@ -3,6 +3,7 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 packages=()
 while IFS= read -r package; do
+    package="${package%$'\r'}"
     [[ -z "$package" || "$package" == \#* ]] && continue
     packages+=("https://repo.msys2.org/mingw/ucrt64/$package")
 done < "$project_dir/scripts/windows-ucrt64.lock"
