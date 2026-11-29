@@ -1,3 +1,4 @@
+#include "playlist_loader.hpp"
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -32,7 +33,6 @@
 namespace {
 constexpr UINT changed_message = WM_APP + 1;
 constexpr UINT progress_message = WM_APP + 2;
-constexpr UINT playlist_message = WM_APP + 3;
 enum Control { Links = 101, Folder, Browse, Quality, Download, List, Remove, Retry, Open, Up, Down, Language, Logs, Paste };
 bool ui_self_test = false;
 
@@ -228,16 +228,11 @@ struct App {
     std::vector<std::thread> preview_workers;
     // Download workers are owned by the window until they have fully exited.
     std::vector<std::thread> download_workers;
-    std::thread playlist_worker;
+    cryget::PlaylistLoader playlist_loader;
     std::mutex mutex;
-    std::mutex playlist_mutex;
-    std::vector<std::string> playlist_urls;
-    std::string playlist_error;
     std::filesystem::path playlist_folder;
     std::string playlist_quality;
-    bool playlist_ready = false;
     bool playlist_loading = false;
-    std::atomic<bool> playlist_cancel{false};
     std::condition_variable stopped;
     std::condition_variable preview_ready;
     std::atomic<bool> closing{false};
@@ -486,7 +481,7 @@ struct App {
         SetWindowTextW(empty, trw("empty").c_str());
         SetWindowTextW(browse, trw("browse").c_str());
         SetWindowTextW(paste, trw("paste").c_str());
-        SetWindowTextW(download, playlist_loading ? trw("playlist_loading").c_str() : trw("add").c_str());
+        SetWindowTextW(download, playlist_loading ? trw(playlist_loader.canceling() ? "canceling" : "cancel").c_str() : trw("add").c_str());
         SetWindowTextW(remove, trw("remove").c_str());
         SetWindowTextW(retry, trw("retry").c_str());
         SetWindowTextW(open, trw("open").c_str());
@@ -501,7 +496,7 @@ struct App {
 
     void add() {
         cryget::log_event("queue.add.click", playlist_loading ? "playlist loading" : "received");
-        if (playlist_loading) return;
+        if (playlist_loading) { playlist_loader.cancel(); SetWindowTextW(download, trw("canceling").c_str()); return; }
         std::filesystem::path target;
         try { target = cryget::checked_folder(utf8(control_text(folder))); }
         catch (const std::exception& error) {
@@ -514,29 +509,14 @@ struct App {
         const std::string quality_value = quality_index == 1 ? "1080p" : quality_index == 2 ? "720p" : "Best";
         if (has_playlist) {
             playlist_loading = true;
-            playlist_cancel = false;
             playlist_folder = std::move(target);
             playlist_quality = quality_value;
-            SetWindowTextW(download, trw("playlist_loading").c_str());
-            EnableWindow(download, FALSE);
+            SetWindowTextW(download, trw("cancel").c_str());
+            EnableWindow(download, TRUE);
             EnableWindow(links, FALSE);
             EnableWindow(paste, FALSE);
             InvalidateRect(window, nullptr, TRUE);
-            if (playlist_worker.joinable()) playlist_worker.join();
-            const HWND notify_window = window;
-            playlist_worker = std::thread([this, input, notify_window] {
-                std::vector<std::string> urls;
-                std::string error;
-                try { urls = cryget::expand_video_links(input, &playlist_cancel); }
-                catch (const std::exception& exception) { error = exception.what(); }
-                {
-                    std::lock_guard lock(playlist_mutex);
-                    playlist_urls = std::move(urls);
-                    playlist_error = std::move(error);
-                    playlist_ready = true;
-                }
-                if (!closing) PostMessageW(notify_window, playlist_message, 0, 0);
-            });
+            playlist_loader.start(input, cryget::expand_video_links);
             return;
         }
         std::vector<std::string> urls;
@@ -613,21 +593,16 @@ struct App {
     }
 
     void finish_playlist() {
-        if (playlist_worker.joinable()) playlist_worker.join();
-        std::vector<std::string> urls;
-        std::string error;
-        {
-            std::lock_guard lock(playlist_mutex);
-            if (!playlist_ready) return;
-            urls = std::move(playlist_urls);
-            error = std::move(playlist_error);
-            playlist_ready = false;
-        }
+        auto result = playlist_loader.take();
+        if (!result) return;
+        auto& urls = result->urls;
+        auto& error = result->error;
         playlist_loading = false;
         EnableWindow(download, TRUE);
         EnableWindow(links, TRUE);
         EnableWindow(paste, TRUE);
         SetWindowTextW(download, trw("add").c_str());
+        if (result->canceled || closing) { InvalidateRect(window, nullptr, TRUE); return; }
         if (!error.empty()) {
             cryget::log_event("playlist.expand_error", error);
             MessageBoxW(window, wide(error).c_str(), L"crYGet", MB_ICONERROR);
@@ -818,7 +793,7 @@ struct App {
     }
 
     void shutdown() {
-        playlist_cancel = true;
+        playlist_loader.cancel();
         std::unique_lock lock(mutex);
         closing = true;
         for (const auto& task : tasks) task->stop = true;
@@ -828,7 +803,7 @@ struct App {
         stopped.wait(lock, [&] { return active.empty(); });
         lock.unlock();
         for (auto& worker : download_workers) if (worker.joinable()) worker.join();
-        if (playlist_worker.joinable()) playlist_worker.join();
+        playlist_loader.stop();
         for (auto& worker : preview_workers) if (worker.joinable()) worker.join();
         window = nullptr;
     }
@@ -1022,6 +997,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         app->translate();
         if (!ui_self_test) app->start_previews();
         SetTimer(window, 1, 1000, nullptr);
+        SetTimer(window, 3, 100, nullptr);
         return 0;
     }
     if (!app) return DefWindowProcW(window, message, wparam, lparam);
@@ -1060,7 +1036,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 TextOutW(dc, text_x, 22, word + i, 1);
                 text_x += extent.cx;
             }
-            label(dc, app->trw("subtitle"), RECT{111, 58, client.right - 254, 101}, muted, app->small_font,
+            label(dc, app->trw(app->playlist_loading ? "playlist_loading" : "subtitle"), RECT{111, 58, client.right - 254, 101}, muted, app->small_font,
                   DT_LEFT | DT_WORDBREAK | DT_END_ELLIPSIS);
             const bool compact = app->compact_layout;
             const RECT input_panel{28, compact ? 124 : 132, client.right - 28, compact ? 296 : 350};
@@ -1296,9 +1272,6 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                     break;
             }
             return 0;
-        case playlist_message:
-            app->finish_playlist();
-            return 0;
         case changed_message:
             app->refresh();
             if (wparam) {
@@ -1311,6 +1284,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             app->invalidate_active_rows();
             return 0;
         case WM_TIMER:
+            if (wparam == 3) app->finish_playlist();
             if (wparam == 1) {
                 bool downloading = false;
                 const auto now = std::chrono::steady_clock::now();
@@ -1328,6 +1302,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             return 0;
         case WM_DESTROY:
             KillTimer(window, 1);
+            KillTimer(window, 3);
             app->shutdown();
             DeleteObject(app->body_font);
             DeleteObject(app->small_font);

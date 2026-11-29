@@ -2,7 +2,19 @@ name: Build
 
 on:
   push:
+    branches: ['**']
   pull_request:
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CRYGET_VERSION: ${{ inputs.version }}
 
 jobs:
   linux:
@@ -10,31 +22,62 @@ jobs:
     container: debian:forky
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve package version
+        shell: bash
+        run: |
+          source scripts/version.sh
+          echo "CRYGET_VERSION=$CRYGET_VERSION" >> "$GITHUB_ENV"
+          echo "CRYGET_DEB_VERSION=$CRYGET_DEB_VERSION" >> "$GITHUB_ENV"
       - run: apt-get update && apt-get install -y cmake g++ make pkg-config dpkg-dev desktop-file-utils libx11-dev libxft-dev libfontconfig1-dev libcurl4-openssl-dev libjpeg-dev libnode-dev libuv1-dev
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
       - run: cmake --build build --parallel
       - run: ctest --test-dir build --output-on-failure
-      - run: CRYGET_VERSION=2026.10.08.9+debian.forky OUTPUT_DIR=dist bash scripts/build-linux.sh
+      - run: OUTPUT_DIR=dist bash scripts/build-linux.sh
+      - run: '{ c++ --version; dpkg-query -W; } > dist/toolchain-linux.txt'
       - uses: actions/upload-artifact@v4
         with:
-          name: cryget-2026.10.08.9-debian-forky
-          path: dist/cryget_2026.10.08.9+debian.forky_amd64.deb
+          name: linux-packages
+          path: |
+            dist/*.deb
+            dist/toolchain-linux.txt
           if-no-files-found: error
 
+  linux-install:
+    needs: linux
+    runs-on: ubuntu-24.04
+    container: debian:forky
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-packages
+          path: dist
+      - name: Install and launch in a clean runtime
+        run: |
+          apt-get update
+          apt-get install -y ./dist/*.deb xvfb xauth
+          /usr/bin/cryget-desktop --self-test
+          status=0
+          xvfb-run -a timeout 5s /usr/bin/cryget-desktop || status=$?
+          test "$status" -eq 124
+
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
+      - name: Resolve package version
+        shell: bash
+        run: |
+          source scripts/version.sh
+          echo "CRYGET_VERSION=$CRYGET_VERSION" >> "$GITHUB_ENV"
+          echo "CRYGET_DEB_VERSION=$CRYGET_DEB_VERSION" >> "$GITHUB_ENV"
       - uses: msys2/setup-msys2@v2
         with:
           msystem: UCRT64
-          update: true
-          install: >-
-            mingw-w64-ucrt-x86_64-gcc
-            mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-ninja
-            mingw-w64-ucrt-x86_64-nodejs
-            mingw-w64-ucrt-x86_64-libuv
+          update: false
+          install: winpty
+      - name: Install locked UCRT64 toolchain
+        shell: msys2 {0}
+        run: bash scripts/install-windows-toolchain.sh
       - shell: msys2 {0}
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DNODE_ROOT="$MINGW_PREFIX"
       - shell: msys2 {0}
@@ -43,7 +86,7 @@ jobs:
         run: ctest --test-dir build --output-on-failure
       - name: Install standard NSIS launcher
         shell: pwsh
-        run: choco install nsis --yes --no-progress
+        run: choco install nsis --version=3.13.0 --yes --no-progress
       - name: Build Windows installer
         shell: msys2 {0}
         env:
@@ -51,7 +94,7 @@ jobs:
         run: |
           set -euo pipefail
           NODE_ROOT="$MINGW_PREFIX" bash scripts/build-windows.sh
-          mv build-windows/crYGet-Setup.exe build-windows/crYGet-Setup-2026.10.08.9-windows-x64.exe
+          mv build-windows/crYGet-Setup.exe build-windows/crYGet-Setup-${{ env.CRYGET_VERSION }}-windows-x64.exe
       - name: Build Windows portable ZIP
         shell: pwsh
         run: |
@@ -61,13 +104,13 @@ jobs:
           Copy-Item 'build-windows/cryget-desktop.exe' $portable
           Copy-Item 'build-windows/runtime/*' $portable
           Copy-Item 'build-windows/licenses' "$portable/licenses" -Recurse
-          Compress-Archive -Path $portable -DestinationPath 'build-windows/crYGet-2026.10.08.9-windows-x64-portable.zip'
+          Compress-Archive -Path $portable -DestinationPath 'build-windows/crYGet-${{ env.CRYGET_VERSION }}-windows-x64-portable.zip'
       - name: Verify Windows installation and launch
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $installDir = Join-Path $env:RUNNER_TEMP 'crYGet smoke test'
-          $setup = Start-Process -FilePath 'build-windows/crYGet-Setup-2026.10.08.9-windows-x64.exe' -ArgumentList "/S /D=$installDir" -PassThru
+          $setup = Start-Process -FilePath 'build-windows/crYGet-Setup-${{ env.CRYGET_VERSION }}-windows-x64.exe' -ArgumentList "/S /D=$installDir" -PassThru
           if (-not $setup.WaitForExit(120000)) { $setup.Kill(); throw 'Installer did not finish' }
           if ($setup.ExitCode -ne 0) { throw "Installer exited with $($setup.ExitCode)" }
           $exe = Join-Path $installDir 'cryget-desktop.exe'
@@ -86,19 +129,24 @@ jobs:
             if ($app.MainWindowHandle -eq 0) { throw 'Installed application did not open a window' }
           } finally {
             if (-not $app.HasExited) { Stop-Process -Id $app.Id }
+            if (-not $app.WaitForExit(10000)) { throw 'Application did not stop before uninstall' }
           }
           $uninstaller = Join-Path $installDir 'Uninstall.exe'
           if (-not (Test-Path $uninstaller)) { throw 'Installer did not create an uninstaller' }
           $uninstall = Start-Process -FilePath $uninstaller -ArgumentList '/S' -PassThru
           if (-not $uninstall.WaitForExit(120000)) { $uninstall.Kill(); throw 'Uninstaller did not finish' }
           if ($uninstall.ExitCode -ne 0) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
+          # NSIS may hand off to a temporary child; parent exit is not completion.
+          for ($attempt = 0; $attempt -lt 60 -and (Test-Path $exe); $attempt++) {
+            Start-Sleep -Milliseconds 500
+          }
           if (Test-Path $exe) { throw 'Uninstaller left the application executable behind' }
       - name: Verify Windows portable package
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $unpacked = Join-Path $env:RUNNER_TEMP 'crYGet portable smoke test'
-          Expand-Archive -Path 'build-windows/crYGet-2026.10.08.9-windows-x64-portable.zip' -DestinationPath $unpacked
+          Expand-Archive -Path 'build-windows/crYGet-${{ env.CRYGET_VERSION }}-windows-x64-portable.zip' -DestinationPath $unpacked
           $exe = Join-Path $unpacked 'crYGet/cryget-desktop.exe'
           if (-not (Test-Path $exe)) { throw 'Portable archive is missing the application' }
           $check = Start-Process -FilePath $exe -ArgumentList '--ui-self-test' -WorkingDirectory (Split-Path $exe) -PassThru
@@ -106,42 +154,9 @@ jobs:
           if ($check.ExitCode -ne 0) { throw "Portable UI test exited with $($check.ExitCode)" }
       - uses: actions/upload-artifact@v4
         with:
-          name: cryget-2026.10.08.9-windows-x64
+          name: windows-packages
           path: |
-            build-windows/crYGet-Setup-2026.10.08.9-windows-x64.exe
-            build-windows/crYGet-2026.10.08.9-windows-x64-portable.zip
+            build-windows/crYGet-Setup-${{ env.CRYGET_VERSION }}-windows-x64.exe
+            build-windows/toolchain-windows.txt
+            build-windows/crYGet-${{ env.CRYGET_VERSION }}-windows-x64-portable.zip
           if-no-files-found: error
-
-  release:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [linux, windows]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: cryget-2026.10.08.9-debian-forky
-          path: dist
-      - uses: actions/download-artifact@v4
-        with:
-          name: cryget-2026.10.08.9-windows-x64
-          path: dist
-      - name: Publish release
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          if gh release view v2026.10.08.9 --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            echo 'Release v2026.10.08.9 already exists.'
-            exit 0
-          fi
-          gh release create v2026.10.08.9 \
-            dist/cryget_2026.10.08.9+debian.forky_amd64.deb \
-            dist/crYGet-Setup-2026.10.08.9-windows-x64.exe \
-            dist/crYGet-2026.10.08.9-windows-x64-portable.zip \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title 'crYGet 2026.10.08.9' \
-            --notes-file RELEASE_NOTES.md

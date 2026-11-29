@@ -1,0 +1,68 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+(\.[0-9]+){2,3}(-(alpha|beta|rc)\.[0-9]+)?$ ]]
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            echo 'prerelease=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'prerelease=false' >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+  publish:
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-packages'
+          merge-multiple: true
+          path: dist
+      - name: Verify packages and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          deb_version="${VERSION/-/'~'}+debian.forky"
+          test -s "dist/cryget_${deb_version}_amd64.deb"
+          test -s "dist/crYGet-Setup-${VERSION}-windows-x64.exe"
+          test -s "dist/crYGet-${VERSION}-windows-x64-portable.zip"
+          (cd dist && sha256sum -- *.deb *.exe *.zip toolchain-*.txt > SHA256SUMS && sha256sum -c SHA256SUMS)
+          cat > notes.txt <<'NOTES'
+          Windows: x64, Windows 10/11; installer and portable ZIP include runtime DLLs.
+          Linux: x86-64, Debian Forky; not compatible with Debian 13 Trixie or Ubuntu.
+          Verify downloads using SHA256SUMS. Exact build dependencies are in toolchain-*.txt.
+          NOTES
+          flags=()
+          if [[ "$PRERELEASE" == true ]]; then flags+=(--prerelease --latest=false); fi
+          gh release create "$RELEASE_TAG" dist/* --verify-tag \
+            --repo "$GITHUB_REPOSITORY" --title "crYGet $VERSION" \
+            --notes-file notes.txt "${flags[@]}"

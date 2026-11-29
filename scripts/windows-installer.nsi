@@ -1,3 +1,6 @@
+!ifndef APP_VERSION
+  !error "APP_VERSION must come from scripts/version.sh"
+!endif
 !ifndef APP_EXE
   !error "APP_EXE must point to the built Windows executable"
 !endif
@@ -80,6 +83,7 @@ Section "Install"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
 
   WriteRegStr HKCU "Software\crYGet" "InstallDir" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\crYGet" "DisplayVersion" "${APP_VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\crYGet" "DisplayName" "crYGet"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\crYGet" "InstallLocation" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\crYGet" "DisplayIcon" "$INSTDIR\cryget-desktop.exe"

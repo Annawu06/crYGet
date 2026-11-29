@@ -4,6 +4,7 @@ set -euo pipefail
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 build_dir="${CRYGET_WINDOWS_BUILD_DIR:-$project_dir/build-windows}"
 runtime_dir="$build_dir/runtime"
+source "$project_dir/scripts/version.sh"
 if [[ -z "${NODE_ROOT:-}" || ( ! -f "${NODE_ROOT}/include/node.h" && ! -f "${NODE_ROOT}/include/node/node.h" ) || ! -d "${NODE_ROOT}/bin" ]]; then
     echo "Set NODE_ROOT to a Node/V8 embedding SDK with include/, lib/, and bin/ directories for this compiler." >&2
     exit 1
@@ -49,7 +50,7 @@ while (("${#pending[@]}")); do
     while IFS= read -r dll; do
         name="${dll,,}"
         case "$name" in
-            kernel32.dll|user32.dll|gdi32.dll|shell32.dll|ole32.dll|oleaut32.dll|windowscodecs.dll|winhttp.dll|comdlg32.dll|advapi32.dll|comctl32.dll|msvcrt.dll|ucrtbase.dll|ntdll.dll|ws2_32.dll|bcrypt.dll|secur32.dll|iphlpapi.dll|shlwapi.dll|crypt32.dll|version.dll|userenv.dll|winmm.dll|imm32.dll|setupapi.dll|dbghelp.dll|psapi.dll|rpcrt4.dll|normaliz.dll|dnsapi.dll|ncrypt.dll|mswsock.dll|wldap32.dll|netapi32.dll|powrprof.dll|dwmapi.dll|api-ms-win-*.dll|ext-ms-*.dll) continue ;;
+            kernel32.dll|user32.dll|gdi32.dll|shell32.dll|ole32.dll|oleaut32.dll|windowscodecs.dll|winhttp.dll|comdlg32.dll|advapi32.dll|comctl32.dll|msvcrt.dll|ucrtbase.dll|ntdll.dll|ws2_32.dll|bcrypt.dll|bcryptprimitives.dll|secur32.dll|iphlpapi.dll|shlwapi.dll|crypt32.dll|version.dll|userenv.dll|winmm.dll|imm32.dll|setupapi.dll|dbghelp.dll|psapi.dll|rpcrt4.dll|normaliz.dll|dnsapi.dll|ncrypt.dll|mswsock.dll|wldap32.dll|netapi32.dll|powrprof.dll|dwmapi.dll|api-ms-win-*.dll|ext-ms-*.dll) continue ;;
             avcodec*.dll|avformat*.dll|avutil*.dll|swresample*.dll|swscale*.dll|postproc*.dll)
                 echo "FFmpeg dependency found in $binary: $dll" >&2
                 exit 1 ;;
@@ -108,6 +109,7 @@ nsis_path() {
 }
 "$makensis_tool" -V2 \
     "${icu_data_define[@]}" \
+    "-DAPP_VERSION=$CRYGET_VERSION" \
     "-DAPP_EXE=$(nsis_path "$build_dir/cryget-desktop.exe")" \
     "-DSETUP_EXE=$(nsis_path "$build_dir/crYGet-Setup.exe")" \
     "-DAPP_ICON=$(nsis_path "$project_dir/assets/cryget.ico")" \

@@ -1,3 +1,4 @@
+#include "playlist_loader.hpp"
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -439,12 +440,9 @@ class App {
     std::array<unsigned long, 6> brand_colors{};
     Editor links, folder;
     std::string notice_key, notice_detail, owned_clipboard;
-    std::thread playlist_worker;
-    std::mutex playlist_mutex;
-    std::vector<std::string> playlist_urls;
-    std::string playlist_error, playlist_input, playlist_folder, playlist_quality;
-    bool playlist_ready = false, playlist_loading = false;
-    std::atomic<bool> playlist_cancel{false};
+    cryget::PlaylistLoader playlist_loader;
+    std::string playlist_input, playlist_folder, playlist_quality;
+    bool playlist_loading = false;
     int added_count = 0;
     size_t locale_index = 0;
     bool language_open = false;
@@ -983,7 +981,7 @@ class App {
         }
         button(f.paste.x, f.paste.y, f.paste.w, f.paste.h, t("paste"), white, blue);
         button(f.add.x, f.add.y, f.add.w, f.add.h,
-               playlist_loading ? t("playlist_loading") : t("add"), pale, blue);
+               playlist_loading ? t(playlist_loader.canceling() ? "canceling" : "cancel") : t("add"), pale, blue);
         text(f.quality.x, f.quality.y - 28, t("quality"), muted);
         button(f.quality.x, f.quality.y, f.quality.w, f.quality.h,
                quality == "Best" ? t("best") : quality, lavender, ink, true, true);
@@ -1085,7 +1083,7 @@ class App {
         XFlush(display);
     }
     void add() {
-        if (playlist_loading) return;
+        if (playlist_loading) { playlist_loader.cancel(); return; }
         notice_detail.clear();
         const bool has_playlist = cryget::contains_youtube_playlist(links.value);
         fs::path target;
@@ -1097,23 +1095,12 @@ class App {
         }
         if (has_playlist) {
             playlist_loading = true;
-            playlist_cancel = false;
             playlist_input = links.value;
             playlist_folder = cryget::path_utf8(target);
             playlist_quality = quality;
             notice_key.clear(); notice_detail.clear();
             const auto input = playlist_input;
-            if (playlist_worker.joinable()) playlist_worker.join();
-            playlist_worker = std::thread([this, input] {
-                std::vector<std::string> urls;
-                std::string error;
-                try { urls = cryget::expand_video_links(input, &playlist_cancel); }
-                catch (const std::exception& exception) { error = exception.what(); }
-                std::lock_guard lock(playlist_mutex);
-                playlist_urls = std::move(urls);
-                playlist_error = std::move(error);
-                playlist_ready = true;
-            });
+            playlist_loader.start(input, cryget::expand_video_links);
             return;
         }
         std::vector<std::string> parsed;
@@ -1157,21 +1144,12 @@ class App {
     }
 
     void finish_playlist() {
-        {
-            std::lock_guard lock(playlist_mutex);
-            if (!playlist_ready) return;
-        }
-        if (playlist_worker.joinable()) playlist_worker.join();
-        std::vector<std::string> urls;
-        std::string error;
-        {
-            std::lock_guard lock(playlist_mutex);
-            if (!playlist_ready) return;
-            urls = std::move(playlist_urls);
-            error = std::move(playlist_error);
-            playlist_ready = false;
-        }
+        auto result = playlist_loader.take();
+        if (!result) return;
+        auto& urls = result->urls;
+        auto& error = result->error;
         playlist_loading = false;
+        if (result->canceled) { notice_key = "canceled"; notice_detail.clear(); return; }
         if (!error.empty()) {
             cryget::log_event("playlist.expand_error", error);
             notice_key.clear(); notice_detail = error;
@@ -1402,8 +1380,7 @@ public:
     }
     ~App() {
         running = false;
-        playlist_cancel = true;
-        if (playlist_worker.joinable()) playlist_worker.join();
+        playlist_loader.stop();
         preview_ready.notify_all();
         {
             std::lock_guard lock(jobs_mutex);
